@@ -35,15 +35,15 @@ try{
     git diff --cached --quiet
     if($LASTEXITCODE -eq 1){git commit -m "Leonida Police Duty $version";Check 'git commit'}
     elseif($LASTEXITCODE -ne 0){throw 'Impossible de verifier les changements Git.'}
-    $remote=& git remote get-url origin 2>$null
-    if($LASTEXITCODE -eq 0){
+    $remote=$null; $remotes=@(& git remote); Check "git remote"; if($remotes -contains "origin"){$remote=& git remote get-url origin; Check "git remote get-url"}
+    if($remote){
         if($remote -notin @("https://github.com/$repo.git","https://github.com/$repo","git@github.com:$repo.git")){throw 'Le depot distant existant ne correspond pas au compte choisi.'}
         git push -u origin main;Check 'git push'
     }else{
         gh repo create $repo --public --source=. --remote=origin --push --description 'Leonida Police Duty - ViceLagon';Check 'creation du depot'
     }
-    gh release view $tag --repo $repo *> $null
-    if($LASTEXITCODE -eq 0){throw "La release $tag existe deja. Augmente la version avant de publier."}
+    $tags=@(& gh api "repos/$repo/releases" --paginate --jq ".[].tag_name"); Check "verification des releases"
+    if($tags -contains $tag){throw "La release $tag existe deja. Augmente la version avant de publier."}
     gh release create $tag 'mod/LeonidaPoliceDuty.luau' --repo $repo --title "Leonida Police Duty $version" --notes "Version $version - voir README-1.4.7.md." --latest
     Check 'publication de la release'
 }finally{Pop-Location}
