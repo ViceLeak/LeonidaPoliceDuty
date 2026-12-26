@@ -1,4 +1,4 @@
-# Leonida Police Duty 1.4.9 - Complete updates
+# Leonida Police Duty 1.4.10 - Complete updates
 
 The full release contains the launcher scripts and the Luau mod. The existing EXE wrapper, background, watcher and VISE installation remain in place. Local update.json, saved game paths, logs, saves, profiles and game files are never included.
 
