@@ -6,6 +6,20 @@ try {
     $desktop = [Environment]::GetFolderPath("Desktop")
     $root = "$env:LOCALAPPDATA\ViceLagon\LeonidaPoliceDuty"
     $cli = Join-Path $desktop "Coroq-windows-x64\coroq-cli.exe"
+    # Public install: respect the COROQ executable selected in setup.
+    $localConfig = Join-Path $root 'update.json'
+    if (Test-Path -LiteralPath $localConfig) {
+        $current = Get-Content -LiteralPath $localConfig -Raw | ConvertFrom-Json
+        $coroqPath = [string]$current.coroqExe
+        if ($coroqPath) {
+            if (!(Test-Path -LiteralPath $coroqPath -PathType Leaf)) {
+                throw "COROQ a ete deplace. Relance le programme d'installation pour selectionner son emplacement."
+            }
+            $cli = Join-Path (Split-Path $coroqPath -Parent) 'coroq-cli.exe'
+            if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "COROQ CLI introuvable a cote de Coroq.exe." }
+        }
+    }
+
 
     if (!(Test-Path $cli)) {
         $cli = (

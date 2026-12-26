@@ -1,0 +1,105 @@
+name: Build public Windows installer
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag (vX.Y.Z)
+        required: true
+        default: v1.4.9
+      verify_only:
+        description: Build and verify without uploading or replacing release assets
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: public-setup-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LPD_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      LPD_VERIFY_ONLY: ${{ inputs.verify_only || false }}
+    steps:
+      - name: Checkout release sources
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare release package
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LPD_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version tag"; exit 1; }
+          version="${LPD_TAG#v}"
+          installer="LeonidaPoliceDuty-$version-Setup-x64.exe"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "installer=$installer" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/lpd-release"
+          metadata="$RUNNER_TEMP/lpd-release/metadata.json"
+          # Some publishers attach assets immediately after creating the release.
+          for attempt in {1..12}; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LPD_TAG" > "$metadata"
+            if jq -e --arg tag "$LPD_TAG" '.tag_name==$tag and (.draft|not) and (.prerelease|not) and ([.assets[]|select(.name=="LPD-Release.zip" and (.digest // "" | startswith("sha256:")))]|length==1)' "$metadata" >/dev/null; then break; fi
+            sleep 5
+          done
+          jq -e --arg tag "$LPD_TAG" '.tag_name==$tag and (.draft|not) and (.prerelease|not) and ([.assets[]|select(.name=="LPD-Release.zip" and (.digest // "" | startswith("sha256:")))]|length==1)' "$metadata" >/dev/null
+          # Never replace an already published installer.
+          if [[ "$LPD_VERIFY_ONLY" != true ]] && jq -e --arg n "$installer" '.assets | any(.name==$n)' "$metadata" >/dev/null; then
+            echo "Installer already attached; leaving it untouched."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          gh release download "$LPD_TAG" --repo "$GITHUB_REPOSITORY" --pattern LPD-Release.zip --dir "$RUNNER_TEMP/lpd-release"
+
+      - name: Build and verify Windows x64 setup
+        if: steps.release.outputs.skip != 'true'
+        shell: bash
+        env:
+          LPD_VERSION: ${{ steps.release.outputs.version }}
+          LPD_INSTALLER: ${{ steps.release.outputs.installer }}
+        run: |
+          set -euo pipefail
+          cd outils/public-setup
+          python3 prepare_release.py "$RUNNER_TEMP/lpd-release/LPD-Release.zip" "$RUNNER_TEMP/lpd-release/metadata.json" "$LPD_TAG"
+          python3 pe_builder.py launcher
+          cp launcher.exe payload/LeonidaPoliceDuty.exe
+          python3 build_payload.py "$LPD_VERSION"
+          python3 pe_builder.py setup
+          python3 verify_setup.py "$LPD_VERSION"
+          file setup.exe
+          objdump -p setup.exe | grep -E 'file format|PE32\+|Windows GUI|DLL Name'
+          mkdir -p "$RUNNER_TEMP/lpd-output"
+          cp setup.exe "$RUNNER_TEMP/lpd-output/$LPD_INSTALLER"
+          (cd "$RUNNER_TEMP/lpd-output" && sha256sum "$LPD_INSTALLER" > "$LPD_INSTALLER.sha256")
+
+      - name: Attach installer and checksum to GitHub release
+        if: ${{ steps.release.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || !inputs.verify_only) }}
+        shell: bash
+        env:
+          LPD_INSTALLER: ${{ steps.release.outputs.installer }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lpd-output"
+          gh release upload "$LPD_TAG" "$LPD_INSTALLER" "$LPD_INSTALLER.sha256" --repo "$GITHUB_REPOSITORY"
+          digest="sha256:$(sha256sum "$LPD_INSTALLER" | cut -d' ' -f1)"
+          for attempt in {1..8}; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LPD_TAG" | jq -e --arg n "$LPD_INSTALLER" --arg digest "$digest" '.assets | any(.name==$n and .digest==$digest)' >/dev/null; then
+              echo "Installer SHA-256 verified on GitHub."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Upload completed but GitHub digest could not be verified yet."
+          exit 1

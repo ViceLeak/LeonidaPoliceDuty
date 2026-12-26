@@ -58,6 +58,10 @@ foreach($name in $names){
         if($errors.Count){throw "Syntaxe invalide ($name) : $($errors|Out-String)"}
     }
 }
+# LPD-PUBLIC-SETUP-PRECHECK
+if ([version]$Version -gt [version]'1.4.9' -and !([IO.File]::ReadAllText((Join-Path $stage 'Play.ps1')).Contains('coroqExe'))) {
+    throw 'Play.ps1 doit conserver le chemin COROQ choisi par le joueur (coroqExe).'
+}
 $modText=[IO.File]::ReadAllText((Join-Path $stage 'LeonidaPoliceDuty.luau'))
 $versions=[regex]::Matches($modText,'Version active : (\d+\.\d+\.\d+)')
 if(!$versions.Count -or $versions[$versions.Count-1].Groups[1].Value -ne $Version){throw 'Le numero de version dans le Luau doit correspondre au tag.'}
