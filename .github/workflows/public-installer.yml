@@ -103,3 +103,36 @@ jobs:
           done
           echo "Upload completed but GitHub digest could not be verified yet."
           exit 1
+
+      - name: Publish permanent installer alias
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_only }}
+        shell: bash
+        env:
+          LPD_INSTALLER: ${{ steps.release.outputs.installer }}
+        run: |
+          set -euo pipefail
+          alias_name="LeonidaPoliceDuty-Setup-x64.exe"
+          mkdir -p "$RUNNER_TEMP/lpd-permanent"
+          cd "$RUNNER_TEMP/lpd-permanent"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LPD_TAG" > metadata.json
+          digest="$(jq -er --arg n "$LPD_INSTALLER" '.assets | map(select(.name==$n)) | if length==1 then .[0].digest else error("Installer missing") end' metadata.json)"
+          [[ "$digest" =~ ^sha256:[a-fA-F0-9]{64}$ ]]
+          if jq -e --arg n "$alias_name" '.assets | any(.name==$n)' metadata.json >/dev/null; then
+            jq -e --arg n "$alias_name" --arg digest "$digest" '.assets | any(.name==$n and .digest==$digest)' metadata.json >/dev/null
+            echo "Permanent alias already exists with the correct digest."
+            exit 0
+          fi
+          gh release download "$LPD_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$LPD_INSTALLER" --dir .
+          actual="sha256:$(sha256sum "$LPD_INSTALLER" | cut -d' ' -f1)"
+          [[ "$actual" == "$digest" ]]
+          cp "$LPD_INSTALLER" "$alias_name"
+          gh release upload "$LPD_TAG" "$alias_name" --repo "$GITHUB_REPOSITORY"
+          for attempt in {1..8}; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LPD_TAG" | jq -e --arg n "$alias_name" --arg digest "$digest" '.assets | any(.name==$n and .digest==$digest)' >/dev/null; then
+              echo "Permanent installer alias verified: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$alias_name"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Unable to verify permanent alias digest."
+          exit 1
