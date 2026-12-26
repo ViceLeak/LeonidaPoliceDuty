@@ -1,5 +1,5 @@
-# Build, publish and install a complete LPD release; no game or configuration files are published.
-param([string]$Version='1.4.8',[switch]$InstallOnly)
+﻿# Build and publish only; never install or modify the active LPD installation.
+param([string]$Version='1.4.9',[string]$ExpectedLocalVersion)
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+$'){throw 'Numero de version invalide.'}
 $tag="v$Version"
@@ -15,6 +15,29 @@ if($repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'){throw 'Depot public GitH
 $v=[regex]::Matches([IO.File]::ReadAllText($activeMod),'Version active : (\d+\.\d+\.\d+)')
 if(!$v.Count -or [version]$v[$v.Count-1].Groups[1].Value -gt [version]$Version){throw 'Version locale incompatible ou plus recente.'}
 $names=@('Launcher.ps1','Play.ps1','LauncherSettings.ps1','Update.ps1','Update-Release.ps1','LeonidaPoliceDuty.luau')
+# The test must start from a genuine older installed version with auto updates enabled.
+if ($ExpectedLocalVersion) {
+    if ($ExpectedLocalVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Version locale attendue invalide.' }
+    $statePath = Join-Path $root 'release.json'
+    if (!(Test-Path -LiteralPath $statePath -PathType Leaf)) { throw 'Etat de mise a jour introuvable.' }
+    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    if ([string]$state.version -ne $ExpectedLocalVersion -or $v[$v.Count-1].Groups[1].Value -ne $ExpectedLocalVersion -or [version]$Version -le [version]$ExpectedLocalVersion) {
+        throw 'La version locale ne correspond pas au point de depart du test.'
+    }
+    if ($cfg.autoUpdate -ne $true) { throw 'Active les mises a jour automatiques dans les parametres avant le test.' }
+    if (!(Test-Path -LiteralPath (Join-Path $root 'Update-Release.ps1') -PathType Leaf) -or !([IO.File]::ReadAllText((Join-Path $root 'Launcher.ps1')).Contains('Update-Release.ps1'))) {
+        throw 'Le nouveau systeme de mise a jour n est pas installe.'
+    }
+}
+$observed = @($activeMod,$config,(Join-Path $root 'release.json'))
+$observed += @($names | Where-Object { $_ -ne 'LeonidaPoliceDuty.luau' } | ForEach-Object { Join-Path $root $_ })
+$localBefore = @{}
+foreach ($path in $observed) {
+    $localBefore[$path] = if (Test-Path -LiteralPath $path -PathType Leaf) {
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    } else { 'MISSING' }
+}
+
 $source=Join-Path $PSScriptRoot 'release-files'
 $repoSource=Split-Path $PSScriptRoot -Parent
 $work=Join-Path $env:LOCALAPPDATA ('ViceLagon\LPD-Projects\Publish-'+$tag+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -43,7 +66,6 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $package=Join-Path $work 'LPD-Release.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$package)
 function Check([string]$label){if($LASTEXITCODE -ne 0){throw "Echec : $label (code $LASTEXITCODE)"}}
-if(!$InstallOnly){
     if(!(Get-Command gh -ErrorAction SilentlyContinue) -or !(Get-Command git -ErrorAction SilentlyContinue)){throw 'GitHub CLI ou Git introuvable.'}
     $owner=& gh api user --jq '.login';Check 'compte GitHub'
     $id=& gh api user --jq '.id';Check 'identifiant GitHub'
@@ -53,8 +75,12 @@ if(!$InstallOnly){
     if($info.nameWithOwner -ne $repo -or $info.visibility -ne 'PUBLIC'){throw 'Le depot doit etre public et correspondre a la configuration.'}
     $branch=[string]$info.defaultBranchRef.name
     if($branch -notmatch '^[A-Za-z0-9_.-]+$'){throw 'Branche principale inattendue.'}
+    if ($ExpectedLocalVersion) {
+        $currentRemote = & gh api "repos/$repo/releases/latest" --jq '.tag_name'; Check 'version distante initiale'
+        if ($currentRemote -ne "v$ExpectedLocalVersion") { throw 'La derniere release GitHub ne correspond pas au point de depart du test.' }
+    }
     $tags=@(& gh api "repos/$repo/releases" --paginate --jq '.[].tag_name');Check 'lecture des releases'
-    if($tags -contains $tag){throw "La release $tag existe deja. Pour reinstaller uniquement le paquet local : -InstallOnly. Aucun tag distant ne sera remplace."}
+    if($tags -contains $tag){throw "La release $tag existe deja. Aucun tag distant ne sera remplace."}
     foreach($t in $tags){if($t -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt [version]$Version){throw 'Une version plus recente est deja publiee.'}}
     $checkout=Join-Path $work 'publication'
     Write-Host "Publication publique vers https://github.com/$repo ($tag). Seuls les fichiers sources du paquet seront envoyes." -ForegroundColor Cyan
@@ -85,7 +111,7 @@ The full release contains the launcher scripts and the Luau mod. The existing EX
 
 At startup the launcher verifies the GitHub asset SHA-256, version, manifest and script syntax, backs up changed files, then installs the full package. The launcher restarts if needed. No automatic downgrade.
 
-For later releases, edit the intended sources in launcher/ and mod/, update the Luau version marker, then run outils/Publier-Release.ps1 -Version X.Y.Z from the maintainer's authenticated Windows PC. Do not edit or republish existing release tags.
+For later releases, edit the intended sources in launcher/ and mod/, update the Luau version marker, then run outils/Publier-Release.ps1 -Version X.Y.Z from the maintainer's authenticated Windows PC. This publisher does not install locally. Do not edit or republish existing release tags.
 
 COROQ 1.5.1: passing a selected executable to Coroq.exe uses its native library import and launch path. Existing installations are reused by COROQ; a new game installation may need its own preparation or hook settings.
 "@
@@ -97,26 +123,38 @@ COROQ 1.5.1: passing a selected executable to Coroq.exe uses its native library 
         elseif($LASTEXITCODE -ne 0){throw 'Verification Git impossible.'}
         git push origin $branch;Check 'git push'
         $commit=& git rev-parse HEAD;Check 'revision Git'
-        gh release create $tag $package (Join-Path $stage 'LeonidaPoliceDuty.luau') --repo $repo --target $commit --title "Leonida Police Duty $Version" --notes "Full launcher and mod update. Native COROQ game import, saved game path, SHA-256 checks and automatic backups." --latest
+        $notes = if ($Version -eq '1.4.9') { 'Automatic-update verification: visible installed version below PLAY and version 1.4.9 in the Luau mod. Gameplay unchanged.' } else { "Complete launcher and mod release $Version." }
+        gh release create $tag $package (Join-Path $stage 'LeonidaPoliceDuty.luau') --repo $repo --target $commit --title "Leonida Police Duty $Version" --notes $notes --latest
         Check 'publication de la release'
     }finally{Pop-Location}
     Write-Host "Release publiee : https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green
+
+# Read back the public release metadata and check the two published assets.
+$verified = $false
+$expectedAssets = @{
+    'LPD-Release.zip' = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    'LeonidaPoliceDuty.luau' = (Get-FileHash -LiteralPath (Join-Path $stage 'LeonidaPoliceDuty.luau') -Algorithm SHA256).Hash
 }
-# The updater accepts the trusted local build only for the maintainer's bootstrap.
-$installed=& (Join-Path $stage 'Update-Release.ps1') -Package $package -InstallRoot $root
-if($installed -ne $true){throw "Installation locale interrompue. Paquet conserve : $package"}
-# Preserve every existing local key, including gameFile.
-$latest=Get-Content -LiteralPath $config -Raw|ConvertFrom-Json
-$settings=@{}
-foreach($prop in $latest.PSObject.Properties){$settings[$prop.Name]=$prop.Value}
-if($settings.depot -ne $repo){throw 'Le depot local a change pendant la publication. Reglages non modifies.'}
-if($settings.autoUpdate -ne $true){
-    $settings.autoUpdate=$true
-    $temp="$config.$([guid]::NewGuid().ToString('N')).tmp"
-    try{
-        [IO.File]::WriteAllText($temp,($settings|ConvertTo-Json -Depth 20),[Text.UTF8Encoding]::new($false))
-        [IO.File]::Replace($temp,$config,("$temp.bak"))
-    }finally{Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue}
+for ($attempt=0; $attempt -lt 6; $attempt++) {
+    $json = & gh api "repos/$repo/releases/latest"
+    Check 'lecture de la derniere release'
+    $remote = ($json -join "`n") | ConvertFrom-Json
+    if ($remote.tag_name -eq $tag) {
+        $valid = $true
+        foreach ($name in $expectedAssets.Keys) {
+            $assets = @($remote.assets | Where-Object { $_.name -ceq $name })
+            if ($assets.Count -ne 1 -or [string]$assets[0].digest -ne ('sha256:' + $expectedAssets[$name])) { $valid = $false; break }
+        }
+        if ($valid) { $verified = $true; break }
+    }
+    Start-Sleep -Seconds 2
 }
-Write-Host "Leonida Police Duty $Version installee. Mises a jour completes activees." -ForegroundColor Green
+if (!$verified) { throw "Release publiee mais verification distante incomplete. Ne republie pas le tag $tag ; verifie les assets." }
+foreach ($path in $localBefore.Keys) {
+    $after = if (Test-Path -LiteralPath $path -PathType Leaf) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { 'MISSING' }
+    if ($after -ne $localBefore[$path]) { throw "Un fichier local a change pendant la publication : $path. Verifie que le launcher etait ferme." }
+}
+Write-Host "Release GitHub $tag verifiee : deux fichiers, SHA-256 conformes." -ForegroundColor Green
+Write-Host "Fichiers actifs et reglages locaux inchanges. AUCUNE INSTALLATION LOCALE." -ForegroundColor Green
+Write-Host "Tu peux maintenant ouvrir le launcher pour tester la mise a jour automatique."
 Write-Host "Fichiers de travail : $work"

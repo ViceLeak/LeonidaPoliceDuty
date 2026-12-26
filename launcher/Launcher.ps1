@@ -283,7 +283,7 @@ if (-not (Test-Path $wallpaper)) {
 
                 </Button>
 
-                <TextBlock Text="COROQ EDITION  /  ALPHA 0.5"
+                <TextBlock x:Name="ReleaseVersion" Text="COROQ EDITION  /  V1.4.9"
                            FontSize="11"
                            Foreground="#A7A9B3"
                            HorizontalAlignment="Center"
@@ -368,6 +368,19 @@ if (-not (Test-Path $wallpaper)) {
 
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
+# Display the installed full-package version below JOUER.
+$displayVersion = '1.4.9'
+try {
+    $releasePath = Join-Path $PSScriptRoot 'release.json'
+    if (Test-Path -LiteralPath $releasePath) {
+        $releaseState = Get-Content -LiteralPath $releasePath -Raw | ConvertFrom-Json
+        if ([string]$releaseState.version -match '^\d+\.\d+\.\d+$') {
+            $displayVersion = [string]$releaseState.version
+        }
+    }
+} catch {}
+$window.FindName('ReleaseVersion').Text = "COROQ EDITION  /  V$displayVersion"
+
 
 function Set-Wallpaper {
     $bitmap = New-Object System.Windows.Media.Imaging.BitmapImage
