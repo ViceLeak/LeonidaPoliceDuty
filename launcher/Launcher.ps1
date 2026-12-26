@@ -3,20 +3,31 @@
 # LPD AUTO CLOSE WATCHER
 
 # LPD147-LAUNCHER
+# LPD1411 - Silent Windows PowerShell child processes (no console allocation).
+function Start-LPDSilentPowerShell([string]$scriptPath,[string]$extra='') {
+    $psi=New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $psi.Arguments='-NoProfile -STA -ExecutionPolicy RemoteSigned -File "'+$scriptPath+'"'
+    if($extra){$psi.Arguments+=' '+$extra}
+    $psi.WorkingDirectory=$PSScriptRoot
+    $psi.UseShellExecute=$false
+    $psi.CreateNoWindow=$true
+    $p=[System.Diagnostics.Process]::Start($psi)
+    if($null -eq $p){throw 'Impossible de demarrer le processus LPD.'}
+    $p.Dispose()
+}
 # LPD148 - Complete release updater. Restart before creating the watcher/UI.
 try {
     $lpdChanged = & (Join-Path $PSScriptRoot 'Update-Release.ps1') -Auto
     if ($lpdChanged -eq $true) {
-        Start-Process powershell.exe -ArgumentList ('-NoProfile -STA -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '"')
+        Start-LPDSilentPowerShell -scriptPath $PSCommandPath
         return
     }
 } catch { Write-Warning $_.Exception.Message }
 $LPDWatcherPath = Join-Path $PSScriptRoot "Launcher-Watcher.ps1"
 
 if (Test-Path $LPDWatcherPath) {
-    Start-Process powershell.exe `
-        -WindowStyle Hidden `
-        -ArgumentList "-NoProfile -ExecutionPolicy RemoteSigned -File `"$LPDWatcherPath`" -LauncherPID $PID"
+    Start-LPDSilentPowerShell -scriptPath $LPDWatcherPath -extra ("-LauncherPID "+$PID)
 }
 
 # END LPD AUTO CLOSE WATCHER
@@ -283,7 +294,7 @@ if (-not (Test-Path $wallpaper)) {
 
                 </Button>
 
-                <TextBlock x:Name="ReleaseVersion" Text="COROQ EDITION  /  V1.4.10"
+                <TextBlock x:Name="ReleaseVersion" Text="COROQ EDITION  /  V1.4.11"
                            FontSize="11"
                            Foreground="#A7A9B3"
                            HorizontalAlignment="Center"
@@ -369,7 +380,7 @@ if (-not (Test-Path $wallpaper)) {
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
 # Display the installed full-package version below JOUER.
-$displayVersion = '1.4.10'
+$displayVersion = '1.4.11'
 try {
     $releasePath = Join-Path $PSScriptRoot 'release.json'
     if (Test-Path -LiteralPath $releasePath) {

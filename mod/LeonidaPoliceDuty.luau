@@ -655,7 +655,7 @@ ui.on_hud(function()
     ui.draw_rect(x+2*w/3,y,w/3,5,0.65,0.48,0.96,1)
 
     text(x+18,y+20,"LEONIDA POLICE DUTY",1,0.48,0.68)
-    text(x+18,y+43,"BETA 1.4.10 | PATROUILLE",1,0.68,0.51)
+    text(x+18,y+43,"BETA 1.4.11 | PATROUILLE",1,0.68,0.51)
 
     ui.draw_rect(x+12,y+68,w-24,53,0.17,0.10,0.23,1)
 
@@ -11429,4 +11429,4 @@ vise.log("[LPD] Gestionnaires internes : " ..
     tostring(#LPD_handlers))
 vise.log("[LPD] Gestionnaire VISE unique actif")
 
-vise.log("[LPD 1410] Version active : 1.4.10")
+vise.log("[LPD 1411] Version active : 1.4.11")
